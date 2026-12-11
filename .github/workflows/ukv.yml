@@ -26,6 +26,7 @@ jobs:
         env:
           BOTHY_URL: https://bothy-worker.bigtexo30.workers.dev
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          HILLS_FILE: hills.json            # every hill on the board's list, so choosing one is instant
   marine:
     runs-on: ubuntu-latest
     timeout-minutes: 30
