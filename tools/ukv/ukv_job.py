@@ -30,6 +30,7 @@ BLEND_H = 6                     # hours to blend over where one source hands ove
 MPH = 2.236936
 FREE_GUST = 1.4                 # gust/mean wind in free air over an exposed summit (est.)
 UA = "SignalGlowBothyBoard-UKV/2.0 (+https://signalglow.co.uk)"
+BATCH = 40                      # places per request to the Worker when sending every listed hill (worker MO_BATCH_PLACES 60)
 
 # Keep the names and positions in step with LIVE_PLACES in firmware/src/wx_source.cpp. Heights in metres above sea.
 PLACES = [
@@ -218,6 +219,11 @@ def generic_read(model, run, steps, files, cells, H, profile):
     return {"run": run, "t0": t_of(run), "steps": steps, "cells": cells, "H": H, "raw": raw, "profile": profile is not None}
 
 # ---- Turning a run's raw values into numbers at each place and height ---------------------------------------------------
+def rv(raw, key, k):
+    """A value read at this step, or NaN when the step has no such field (e.g. no rain total at the first step)."""
+    v = raw.get(key)
+    return v[k] if v is not None else NAN
+
 def place_values(R, s):
     """At one step: per place, {per-height lists} and {place values}, in our units."""
     raw, cells, H = R["raw"][s], R["cells"], R["H"]
@@ -227,7 +233,7 @@ def place_values(R, s):
         top_g = row[-1][2]
         for h, (i, j, g, agl, lvl) in enumerate(row):
             L = lv[h]; k = n + h
-            g10, w10 = raw.get("g10", [NAN] * 99)[k], raw.get("w10", [NAN] * 99)[k]
+            g10, w10 = rv(raw, "g10", k), rv(raw, "w10", k)
             ratio = min(2.2, max(1.2, g10 / w10)) if (w10 == w10 and g10 == g10 and w10 > 1.5) else 1.5
             if not R["profile"]:                                             # UKV: interpolate between the two height levels
                 hs = H[lvl[0]:lvl[1]]
@@ -251,8 +257,8 @@ def place_values(R, s):
             free = (L - g) > 30
             gust = max(ws * FREE_GUST, g10 if g10 == g10 else 0) if free else ws * ratio
             per["T"].append(T); per["ws"].append(ws * MPH); per["wg"].append(gust * MPH); per["wd"].append(wd)
-            per["cld"].append(100 * cld); per["vis"].append(raw["vis"][k]); per["pr"].append(raw.get("pr", [NAN] * 99)[k])
-            per["sd"].append(raw["sd"][k]); per["sf"].append(raw.get("sf", [NAN] * 99)[k])
+            per["cld"].append(100 * cld); per["vis"].append(raw["vis"][k]); per["pr"].append(rv(raw, "pr", k))
+            per["sd"].append(raw["sd"][k]); per["sf"].append(rv(raw, "sf", k))
         n += len(row)
         one = {k: raw[k][p] if k in raw else NAN for k in ("ct", "cl", "cm", "ch", "p", "sw", "rh")}
         if not R["profile"]:
@@ -420,11 +426,25 @@ def post(doc, t_start):
     if not u:
         name = "ukv_backfill.json" if doc.get("archiveOnly") else "ukv.json"
         open(name, "w").write(body); print("wrote", name); return
-    req = urllib.request.Request(u.rstrip("/") + "/v1/ingest", data=body.encode(), method="POST",
-                                 headers={"content-type": "application/json", "X-Ingest-Token": tok or "",
-                                          # Cloudflare turns away Python's default "Python-urllib" name with a 403
-                                          "User-Agent": UA})
-    print("Worker:", urllib.request.urlopen(req, timeout=120).read().decode())
+    def send(d):
+        req = urllib.request.Request(u.rstrip("/") + "/v1/ingest", data=json.dumps(d, separators=(",", ":")).encode(), method="POST",
+                                     headers={"content-type": "application/json", "X-Ingest-Token": tok or "",
+                                              # Cloudflare turns away Python's default "Python-urllib" name with a 403
+                                              "User-Agent": UA})
+        for attempt in range(3):
+            try: return urllib.request.urlopen(req, timeout=120).read().decode()
+            except Exception as e:
+                if attempt == 2: raise
+                print("Worker didn't take it:", e, "- trying again", flush=True); time.sleep(10)
+    places = doc["places"]
+    if doc.get("archiveOnly") or len(places) <= BATCH:
+        print("Worker:", send(doc)); return
+    # Every listed hill: in batches (a Worker request may make only 1,000 storage calls); the Worker moves boards
+    # over to this run when the last batch is in, so a failed batch leaves the last full run in place.
+    parts = [places[i:i + BATCH] for i in range(0, len(places), BATCH)]
+    for i, part in enumerate(parts):
+        r = send({**doc, "places": part, "batch": {"i": i, "of": len(parts), "k0": i * BATCH}})
+        if i == len(parts) - 1 or i % 5 == 0: print(f"Worker, batch {i + 1}/{len(parts)}:", r, flush=True)
 
 def backfill(days):
     """Fill the Worker's Met Office archive for the past `days` days, once: the first 6 hours of each 00, 06, 12

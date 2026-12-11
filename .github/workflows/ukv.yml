@@ -1,5 +1,5 @@
 # Met Office (UKV 2 km to 5 days, then global 10 km to 7 days, several heights per place) -> the Bothy Worker,
-# four times a day (about 5 minutes a run).
+# four times a day, for our own places, every hill on the board's list and places boards have asked for.
 # Also the Copernicus Marine job (waves and sea temperature, about 1 minute), alongside it.
 # Needs the repository secrets INGEST_TOKEN (the same text given to: npx wrangler secret put INGEST_TOKEN),
 # COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD (the Copernicus Marine login).
@@ -15,7 +15,7 @@ permissions:
 jobs:
   ukv:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
