@@ -360,6 +360,13 @@ def add_hills():
         PLACES.append((name, lat, lon, m, lv)); added += 1
     print(f"hills: {added} added", flush=True)
 
+# Weather stations to check our forecasts against (tools/validate/validate.py, NOAA GHCNh hourly observations):
+# a forecast at each station's own height, as the board would show it. Added last, so they never stand in for a hill.
+OBS_STATIONS = [("Obs Aonach Mor", 56.8167, -4.9667, 1130), ("Obs Cairnwell", 56.8833, -3.4167, 933),
+                ("Obs Great Dun Fell", 54.6833, -2.45, 847)]
+def add_obs():
+    for name, lat, lon, alt in OBS_STATIONS: PLACES.append((name, lat, lon, alt, [alt]))
+
 def km(a, b, c, d):
     r = math.pi / 180; x = (c - a) * r; y = (d - b) * r
     h = math.sin(x / 2) ** 2 + math.cos(a * r) * math.cos(c * r) * math.sin(y / 2) ** 2
@@ -369,6 +376,7 @@ def main():
     t_start = time.time()
     add_hills()
     add_wanted()
+    add_obs()
     long_run = newest(UKV, (3, 15), 120, "wind_speed_on_height_levels")
     if not long_run: raise SystemExit("no complete 5-day UKV run found")
     glb_run = newest(GLB, (0, 12), 168, "wind_speed_on_pressure_levels")
