@@ -1,14 +1,14 @@
 # Met Office (UKV 2 km to 5 days, then global 10 km to 7 days, several heights per place) -> the Bothy Worker,
-# four times a day, for our own places, every hill on the board's list and places boards have asked for.
+# every 3 hours, for our own places, every hill on the board's list and places boards have asked for.
 # Also the Copernicus Marine job (waves and sea temperature, about 1 minute), alongside it.
 # Needs the repository secrets INGEST_TOKEN (the same text given to: npx wrangler secret put INGEST_TOKEN),
 # COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD (the Copernicus Marine login).
-# The Bothy Worker starts this job four times a day (its own timer); GitHub's schedule below is a back-up.
+# The Bothy Worker starts this job every 3 hours (its own timer); GitHub's schedule below is a back-up.
 # Only the schedule and "Run workflow" start it: never pull requests, so nobody else can run it or see the secrets.
 name: Met Office UKV feed
 on:
   schedule:
-    - cron: "23 3,9,15,21 * * *"
+    - cron: "53 5 * * *"            # a daily back-up only: the Worker starts the job every 3 hours
   workflow_dispatch: {}
 permissions:
   contents: read
