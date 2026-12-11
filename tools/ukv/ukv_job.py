@@ -340,6 +340,20 @@ def add_wanted():
         PLACES.append((f"Wanted {lat:.3f},{lon:.3f}", lat, lon, alt, lv)); added += 1
     print(f"wanted: {len(wanted)} asked for, {added} added", flush=True)
 
+def add_hills():
+    """Every hill on the board's list (HILLS_FILE, made by tools/feeds/make_hills_json.py from firmware/src/hills_list.h),
+    at the same three heights the board asks for (firmware/src/hills.cpp hillsApplyChoice), so choosing a hill on the
+    board finds its Met Office forecast ready. Named by the hill; one within 3 km of one of ours is ours already."""
+    f = os.environ.get("HILLS_FILE")
+    if not f or not os.path.exists(f): return
+    fixed = list(PLACES); added = 0
+    for name, lat, lon, m in json.load(open(f)):
+        glen = max(100, min(300, m // 3 // 50 * 50))
+        lv = [glen, (glen + m) // 2 // 50 * 50, m]
+        if any(km(lat, lon, p[1], p[2]) < 3 and abs(p[3] - m) < 300 for p in fixed): continue
+        PLACES.append((name, lat, lon, m, lv)); added += 1
+    print(f"hills: {added} added", flush=True)
+
 def km(a, b, c, d):
     r = math.pi / 180; x = (c - a) * r; y = (d - b) * r
     h = math.sin(x / 2) ** 2 + math.cos(a * r) * math.cos(c * r) * math.sin(y / 2) ** 2
@@ -347,6 +361,7 @@ def km(a, b, c, d):
 
 def main():
     t_start = time.time()
+    add_hills()
     add_wanted()
     long_run = newest(UKV, (3, 15), 120, "wind_speed_on_height_levels")
     if not long_run: raise SystemExit("no complete 5-day UKV run found")

@@ -1,0 +1,19 @@
+# Trial: the Met Office job with every listed hill, without sending anything (it writes ukv.json and prints its size).
+name: Met Office trial (all hills, nothing sent)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install h5py fsspec aiohttp numpy pyproj
+      - run: python3 tools/ukv/ukv_job.py | grep -vE "^.{14} heights" ; ls -l ukv.json; gzip -k ukv.json; ls -l ukv.json.gz
+        env:
+          HILLS_FILE: hills.json
