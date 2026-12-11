@@ -458,6 +458,7 @@ def backfill(days):
     """Fill the Worker's Met Office archive for the past `days` days, once: the first 6 hours of each 00, 06, 12
     and 18 UTC UKV run (the freshest forecast for each hour), sent as one archive-only document."""
     t_start = time.time()
+    add_obs()                                    # the weather stations too, so the forecast check has past days at once
     now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
     start = (now - dt.timedelta(days=days)).replace(hour=0)
     table, cells, r = {}, None, start
