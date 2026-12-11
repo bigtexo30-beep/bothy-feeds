@@ -4,7 +4,7 @@
 For each coast place: 7 days of hourly waves (height, peak period, direction, and the main swell)
 and sea surface temperature, plus the last 30 days of sea temperature as daily means. The Forth buoy's
 place also gets the 48 h before (hsPrev), so the Worker can draw the model alongside the buoy.
-Run by .github/workflows/ukv.yml (job "marine") after the Met Office job's timer.
+Run by .github/workflows/ukv.yml (job "marine") in the public repository bothy-feeds (copied there by tools/feeds/publish.sh).
 
 Needs: COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD (GitHub secrets: the toolbox reads them itself),
        BOTHY_URL and INGEST_TOKEN. With DRY_RUN=1 it prints the document instead of sending it.
