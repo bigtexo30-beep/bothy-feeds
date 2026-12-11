@@ -1,0 +1,44 @@
+# Met Office (UKV 2 km to 5 days, then global 10 km to 7 days, several heights per place) -> the Bothy Worker,
+# four times a day (about 5 minutes a run).
+# Also the Copernicus Marine job (waves and sea temperature, about 1 minute), alongside it.
+# Needs the repository secrets INGEST_TOKEN (the same text given to: npx wrangler secret put INGEST_TOKEN),
+# COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD (the Copernicus Marine login).
+# The Bothy Worker starts this job four times a day (its own timer); GitHub's schedule below is a back-up.
+# Only the schedule and "Run workflow" start it: never pull requests, so nobody else can run it or see the secrets.
+name: Met Office UKV feed
+on:
+  schedule:
+    - cron: "23 3,9,15,21 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  ukv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install h5py fsspec aiohttp numpy pyproj
+      - run: python3 tools/ukv/ukv_job.py
+        env:
+          BOTHY_URL: https://bothy-worker.bigtexo30.workers.dev
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+  marine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install copernicusmarine xarray zarr fsspec aiohttp numpy
+      # Copernicus's servers sometimes time out for a few minutes: try twice, 3 minutes apart.
+      - run: python3 tools/marine/marine_job.py || { echo "First try failed; trying again in 3 minutes"; sleep 180; python3 tools/marine/marine_job.py; }
+        env:
+          BOTHY_URL: https://bothy-worker.bigtexo30.workers.dev
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}

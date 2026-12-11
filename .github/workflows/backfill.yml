@@ -1,0 +1,28 @@
+# One-off: fill the Bothy Worker's Met Office archive for the past few days (Actions -> "Met Office backfill"
+# -> Run workflow). Reads the first 6 hours of each 00/06/12/18 UTC UKV run and sends them as one
+# archive-only document; the current forecast isn't touched. Needs the INGEST_TOKEN repository secret.
+name: Met Office backfill
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "How many past days to fill (6 covers the Wheels drying model; 7 for Snow's week)"
+        required: true
+        default: "7"
+permissions:
+  contents: read
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install h5py fsspec aiohttp numpy pyproj
+      - run: python3 tools/ukv/ukv_job.py
+        env:
+          BOTHY_URL: https://bothy-worker.bigtexo30.workers.dev
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          BACKFILL_DAYS: ${{ inputs.days }}
