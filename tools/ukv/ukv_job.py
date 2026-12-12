@@ -404,7 +404,9 @@ def main():
     hours = sorted(t for t in table if t >= t0)[:HOURS]
     places = make_places(table, hours, L["cells"])
     try:                                                     # optional: a failure here never stops the forecast
-        for q, pp in zip(places, rain_chance(hours)): q["pp"] = pp
+        ch = rain_chance(hours)
+        for key in ch:
+            for q, v in zip(places, ch[key]): q[key] = v
     except Exception as e:
         print("rain chance skipped:", e, flush=True)
     doc = {"v": 2, "src": "Met Office", "credit": CREDIT,
@@ -422,12 +424,15 @@ def main():
 # It is a ground-level number for the square: fair for "will it rain on the hill", which is all we use it for (not
 # wind: docs/probabilities.md). Hourly files run out about 5 days ahead, so later hours stay unknown (-1).
 PROB_BUCKET = "https://met-office-uk-gridded-probabilities.s3.eu-west-2.amazonaws.com"
-PROB_FIELD = "precipitation_accumulation-PT01H.nc"
-PROB_THRESHOLD = 0.0002            # metres of water in the hour (0.2 mm)
+# (document key, file name ending, threshold in metres of water in the hour)
+PROB_FIELDS = [("pp", "precipitation_accumulation-PT01H.nc", 0.0002),   # rain or snow, 0.2 mm
+               ("ps", "snowfall_accumulation-PT01H.nc", 0.00025)]       # v1.71: snow falling, 0.25 mm of water (~3 mm of snow)
+PROB_FIELD = PROB_FIELDS[0][1]
 PROB_AHEAD_H = 121
 
-def prob_files(now, back_h=8):
-    """{valid time (unix): key}: the newest blend for each hour ahead, from the folders of the last back_h hours."""
+def prob_files(now, back_h=8, fields=None):
+    """{(valid time (unix), field): key}: the newest blend for each hour ahead, from the folders of the last back_h hours."""
+    fields = fields or [PROB_FIELD]
     best = {}
     for h in range(back_h, -1, -1):
         t = now - dt.timedelta(hours=h)
@@ -443,23 +448,25 @@ def prob_files(now, back_h=8):
             tok = m.group(1)
         for k in out:
             m = re.search(r"/(\d{8}T\d{4}Z)-B(\d{8}T\d{4}Z)-(.+)$", k)
-            if not m or m.group(3) != PROB_FIELD: continue
+            if not m or m.group(3) not in fields: continue
             valid = t_of(m.group(1)); blend = m.group(2)
             if valid <= now.timestamp() or valid > now.timestamp() + PROB_AHEAD_H * 3600: continue
-            if valid not in best or blend > best[valid][0]: best[valid] = (blend, k)
+            kk = (valid, m.group(3))
+            if kk not in best or blend > best[kk][0]: best[kk] = (blend, k)
     return {v: b[1] for v, b in best.items()}
 
 def rain_chance(hours):
-    """Per place: the chance (%) of rain or snow in the hour starting at each of `hours`, or -1 where unknown.
-    The file for valid time T holds the hour ending at T, so the hour starting at t is the file at t + 1 h."""
-    out = [[-1] * len(hours) for _ in PLACES]
-    files = prob_files(dt.datetime.now(dt.timezone.utc))
-    want = [(i, files[t + 3600]) for i, t in enumerate(hours) if t + 3600 in files]
-    if not want: print("rain chance: no files found", flush=True); return out
+    """{"pp": per place [...], "ps": per place [...]}: the chance (%) of rain or snow, and of snow, in the hour starting
+    at each of `hours`, or -1 where unknown. The file for valid time T holds the hour ending at T, so the hour starting
+    at t is the file at t + 1 h."""
+    res = {key: [[-1] * len(hours) for _ in PLACES] for key, _, _ in PROB_FIELDS}
+    files = prob_files(dt.datetime.now(dt.timezone.utc), fields=[f for _, f, _ in PROB_FIELDS])
+    want = [(key, thr, i, files[(t + 3600, f)]) for key, f, thr in PROB_FIELDS for i, t in enumerate(hours) if (t + 3600, f) in files]
+    if not want: print("rain chance: no files found", flush=True); return res
     cells, blends = None, set()
     t1 = time.time()
     with cf.ThreadPoolExecutor(8) as ex:                       # downloads in parallel; reading each file is quick
-        for (i, key), body in zip(want, ex.map(lambda w: get(f"{PROB_BUCKET}/{w[1]}"), want)):
+        for (field, threshold, i, key), body in zip(want, ex.map(lambda w: get(f"{PROB_BUCKET}/{w[3]}"), want)):
             with h5py.File(io.BytesIO(body), "r") as h:
                 if cells is None:
                     gm = h["lambert_azimuthal_equal_area"].attrs
@@ -470,14 +477,14 @@ def rain_chance(hours):
                     for name, lat, lon, alt, lv in PLACES:
                         x, y = tr.transform(lon, lat); cells.append((int(np.abs(Y - y).argmin()), int(np.abs(X - x).argmin())))
                 var = next(k for k in h if k.startswith("probability_of_"))
-                thr = h["threshold"][:]; ti = int(np.abs(thr - PROB_THRESHOLD).argmin())
+                thr = h["threshold"][:]; ti = int(np.abs(thr - threshold).argmin())
                 plane = h[var][ti]                                     # one threshold, the whole UK
                 for p, (a, b) in enumerate(cells):
                     v = float(plane[a, b])
-                    if v == v and 0 <= v <= 1: out[p][i] = int(round(v * 100))
+                    if v == v and 0 <= v <= 1: res[field][p][i] = int(round(v * 100))
                 blends.add(re.search(r"-B(\d{8}T\d{4}Z)-", key).group(1))
-    print(f"rain chance: {len(want)} hours from {len(blends)} blends (newest {max(blends)}), {time.time() - t1:.0f} s", flush=True)
-    return out
+    print(f"rain and snow chance: {len(want)} files from {len(blends)} blends (newest {max(blends)}), {time.time() - t1:.0f} s", flush=True)
+    return res
 
 CREDIT = ("Contains Met Office data © British Crown copyright 2023-2025, the Met Office, licensed under CC BY-SA 4.0 "
           "(https://creativecommons.org/licenses/by-sa/4.0/). Modified by SignalGlow: values picked out for each place and height, "
