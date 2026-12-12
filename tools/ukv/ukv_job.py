@@ -253,9 +253,14 @@ def place_values(R, s):
                 cl = np.array(raw["cld"][p]); hs = H[:len(cl)]
                 cld = float(np.interp(max(5.0, L - g), hs, cl))
             # Gusts: near the ground, the model's own gust/wind ratio at that square; in free air above a summit that
-            # ratio (from 10 m over rough ground) is far too big, so use a typical exposed-summit factor (est.)
-            free = (L - g) > 30
-            gust = max(ws * FREE_GUST, g10 if g10 == g10 else 0) if free else ws * ratio
+            # ratio (from 10 m over rough ground) is far too big, so use a typical exposed-summit factor (est.).
+            # 12 Dec 2026: changing gradually from 30 m to 150 m above the model's ground (was a jump at 30 m: Fuar
+            # Bheinn's 500 m, 42 m above its 458 m square, took the summit factor). Checked against summit gusts by
+            # tools/validate/validate.py (Met Office land observations).
+            near = ws * ratio
+            free = max(ws * FREE_GUST, g10 if g10 == g10 else 0)
+            w_free = min(1.0, max(0.0, (L - g - 30) / 120))
+            gust = near + (free - near) * w_free
             per["T"].append(T); per["ws"].append(ws * MPH); per["wg"].append(gust * MPH); per["wd"].append(wd)
             per["cld"].append(100 * cld); per["vis"].append(raw["vis"][k]); per["pr"].append(rv(raw, "pr", k))
             per["sd"].append(raw["sd"][k]); per["sf"].append(rv(raw, "sf", k))
