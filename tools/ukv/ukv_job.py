@@ -398,12 +398,81 @@ def main():
             if t in table: table[t] = (mix(Sh[t], table[t][0], min(1.0, (s_end - t) / 3600 / BLEND_H)), "u")
     hours = sorted(t for t in table if t >= t0)[:HOURS]
     places = make_places(table, hours, L["cells"])
+    try:                                                     # optional: a failure here never stops the forecast
+        for q, pp in zip(places, rain_chance(hours)): q["pp"] = pp
+    except Exception as e:
+        print("rain chance skipped:", e, flush=True)
     doc = {"v": 2, "src": "Met Office", "credit": CREDIT,
            # "run" names the newest run behind the first day (boards show it in footers); "runs" lists all three
            "run": t_of(short_run) if (short_run and short_run > long_run) else t_of(long_run), "runs": {"ukv": t_of(long_run), "ukvNew": t_of(short_run) if short_run else None,
                                             "global": t_of(glb_run) if glb_run else None},
            "made": int(time.time()), "places": places}
     post(doc, t_start)
+
+# ---- Chance of rain (v1.68): the Met Office Blended Probabilistic Forecast -------------------------------------------
+# Gridded probabilities (AWS met-office-uk-gridded-probabilities, CC BY-SA 4.0, the same 2 km grid as the UKV). Each
+# file is one hour of one field for the whole UK, the chance of passing each of a list of thresholds; a new folder
+# comes every 15 minutes with only some hours in it, so for each hour we take the newest file from the last few hours'
+# folders. We read the chance of at least 0.2 mm of rain or snow (water) in the hour, in the 2 km square at each place.
+# It is a ground-level number for the square: fair for "will it rain on the hill", which is all we use it for (not
+# wind: docs/probabilities.md). Hourly files run out about 5 days ahead, so later hours stay unknown (-1).
+PROB_BUCKET = "https://met-office-uk-gridded-probabilities.s3.eu-west-2.amazonaws.com"
+PROB_FIELD = "precipitation_accumulation-PT01H.nc"
+PROB_THRESHOLD = 0.0002            # metres of water in the hour (0.2 mm)
+PROB_AHEAD_H = 121
+
+def prob_files(now, back_h=8):
+    """{valid time (unix): key}: the newest blend for each hour ahead, from the folders of the last back_h hours."""
+    best = {}
+    for h in range(back_h, -1, -1):
+        t = now - dt.timedelta(hours=h)
+        prefix = f"uk-gridded-probabilities/{t:%Y/%m/%d}/T{t:%H}"
+        out, tok = [], None
+        while True:
+            q = f"{PROB_BUCKET}/?list-type=2&prefix={urllib.parse.quote(prefix)}"
+            if tok: q += "&continuation-token=" + urllib.parse.quote(tok, safe="")
+            xml = get(q).decode()
+            out += re.findall(r"<Key>([^<]+)</Key>", xml)
+            m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", xml)
+            if not m: break
+            tok = m.group(1)
+        for k in out:
+            m = re.search(r"/(\d{8}T\d{4}Z)-B(\d{8}T\d{4}Z)-(.+)$", k)
+            if not m or m.group(3) != PROB_FIELD: continue
+            valid = t_of(m.group(1)); blend = m.group(2)
+            if valid <= now.timestamp() or valid > now.timestamp() + PROB_AHEAD_H * 3600: continue
+            if valid not in best or blend > best[valid][0]: best[valid] = (blend, k)
+    return {v: b[1] for v, b in best.items()}
+
+def rain_chance(hours):
+    """Per place: the chance (%) of rain or snow in the hour starting at each of `hours`, or -1 where unknown.
+    The file for valid time T holds the hour ending at T, so the hour starting at t is the file at t + 1 h."""
+    out = [[-1] * len(hours) for _ in PLACES]
+    files = prob_files(dt.datetime.now(dt.timezone.utc))
+    want = [(i, files[t + 3600]) for i, t in enumerate(hours) if t + 3600 in files]
+    if not want: print("rain chance: no files found", flush=True); return out
+    cells, blends = None, set()
+    t1 = time.time()
+    with cf.ThreadPoolExecutor(8) as ex:                       # downloads in parallel; reading each file is quick
+        for (i, key), body in zip(want, ex.map(lambda w: get(f"{PROB_BUCKET}/{w[1]}"), want)):
+            with h5py.File(io.BytesIO(body), "r") as h:
+                if cells is None:
+                    gm = h["lambert_azimuthal_equal_area"].attrs
+                    crs = pyproj.CRS.from_cf({k: (v.decode() if isinstance(v, bytes) else (v.item() if hasattr(v, "item") else v)) for k, v in gm.items()})
+                    tr = pyproj.Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+                    X, Y = h["projection_x_coordinate"][:], h["projection_y_coordinate"][:]
+                    cells = []
+                    for name, lat, lon, alt, lv in PLACES:
+                        x, y = tr.transform(lon, lat); cells.append((int(np.abs(Y - y).argmin()), int(np.abs(X - x).argmin())))
+                var = next(k for k in h if k.startswith("probability_of_"))
+                thr = h["threshold"][:]; ti = int(np.abs(thr - PROB_THRESHOLD).argmin())
+                plane = h[var][ti]                                     # one threshold, the whole UK
+                for p, (a, b) in enumerate(cells):
+                    v = float(plane[a, b])
+                    if v == v and 0 <= v <= 1: out[p][i] = int(round(v * 100))
+                blends.add(re.search(r"-B(\d{8}T\d{4}Z)-", key).group(1))
+    print(f"rain chance: {len(want)} hours from {len(blends)} blends (newest {max(blends)}), {time.time() - t1:.0f} s", flush=True)
+    return out
 
 CREDIT = ("Contains Met Office data © British Crown copyright 2023-2025, the Met Office, licensed under CC BY-SA 4.0 "
           "(https://creativecommons.org/licenses/by-sa/4.0/). Modified by SignalGlow: values picked out for each place and height, "

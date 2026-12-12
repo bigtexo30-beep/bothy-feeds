@@ -3,7 +3,8 @@
 The two scheduled jobs that feed the [Bothy Board](https://signalglow.co.uk) service with forecasts:
 
 - `tools/ukv/ukv_job.py`: Met Office UKV 2 km and global 10 km forecasts (AWS Open Data, CC BY-SA 4.0)
-  for each place, at several heights, sent to the Bothy Worker.
+  for each place, at several heights, sent to the Bothy Worker. Also the chance of rain from the Met Office
+  Blended Probabilistic Forecast (gridded probabilities, AWS Open Data, CC BY-SA 4.0).
 - `tools/marine/marine_job.py`: Copernicus Marine North-West Shelf waves and sea temperature
   ("Generated using E.U. Copernicus Marine Service Information").
 
